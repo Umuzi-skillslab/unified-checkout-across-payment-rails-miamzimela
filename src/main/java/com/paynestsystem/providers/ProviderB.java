@@ -1,15 +1,16 @@
 package com.paynestsystem.providers;
 
-import com.paynestsystem.domain.Transaction;
+import com.paynestsystem.config.RoutingConfig;
 
 /**
- * Placeholder provider B (Capstone 3 — replace with real API client, timeouts, retries).
+ * Simulated Provider B, which takes larger payments for more banks. Its limits and
+ * banks come from its entry in RoutingConfig.
  */
 public class ProviderB extends BasePaymentProvider {
 
-    @Override
-    public boolean process(Transaction transaction) {
-        // TODO: Integrate with provider B (auth, idempotency, error mapping)
-        return false;
+    public static final String NAME = "ProviderB";
+
+    public ProviderB(RoutingConfig config) {
+        super(policyFor(config, NAME));
     }
 }
