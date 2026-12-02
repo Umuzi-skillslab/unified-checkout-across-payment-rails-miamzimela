@@ -14,6 +14,11 @@ import java.util.Set;
  */
 public class RoutingConfig {
 
+    // Rule priorities: a lower number runs first. The gaps leave room for new kinds of rule.
+    public static final int BANK_SUPPORT_PRIORITY = 10;
+    public static final int AMOUNT_PRIORITY = 20;
+    public static final int FALLBACK_PRIORITY = 90;
+
     private final Map<String, ProviderPolicy> policies = new LinkedHashMap<>();
 
     public RoutingConfig(List<ProviderPolicy> providerPolicies) {
