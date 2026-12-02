@@ -16,4 +16,9 @@ public class BankSupportRule extends AbstractRoutingRule {
     public boolean matches(Transaction transaction) {
         return policy().supportsBank(transaction.getBank());
     }
+
+    @Override
+    public boolean isBankCheck() {
+        return true;
+    }
 }

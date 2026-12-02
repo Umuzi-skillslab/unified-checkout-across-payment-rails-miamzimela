@@ -25,4 +25,10 @@ public interface RoutingRule {
     default boolean isFallback() {
         return false;
     }
+
+    // True only for rules that check bank support, so the engine can tell an
+    // unsupported bank apart from an amount that did not fit
+    default boolean isBankCheck() {
+        return false;
+    }
 }
