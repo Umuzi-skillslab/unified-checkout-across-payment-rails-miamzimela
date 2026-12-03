@@ -26,7 +26,8 @@
 
     <build>
         <plugins>
-            <!-- Run the app with: mvn compile exec:java -->
+            <!-- Run the invoice demo with: mvn compile exec:java -->
+            <!-- Run the routing demo with: mvn compile exec:java@routing-demo -->
             <plugin>
                 <groupId>org.codehaus.mojo</groupId>
                 <artifactId>exec-maven-plugin</artifactId>
@@ -34,6 +35,14 @@
                 <configuration>
                     <mainClass>com.paynestsystem.app.PayNestApplication</mainClass>
                 </configuration>
+                <executions>
+                    <execution>
+                        <id>routing-demo</id>
+                        <configuration>
+                            <mainClass>com.paynestsystem.app.RoutingDemo</mainClass>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
 
             <!-- Required so Maven can find and run JUnit 5 tests -->
