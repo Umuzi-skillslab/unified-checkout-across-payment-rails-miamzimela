@@ -1,13 +1,17 @@
 package com.paynestsystem.routing;
 
-import com.paynestsystem.providers.PaymentProvider;
-
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
+import com.paynestsystem.providers.PaymentProvider;
+
 /**
- * Result of a routing decision: which provider was chosen and why (Capstone 3 skeleton).
+ * The result of routing one transaction: which provider was chosen and why.
+ *
+ * The selected provider is null when none could be chosen. fallbackUsed is true only
+ * when the bank was supported, no primary provider qualified and a fallback provider
+ * was chosen. An unsupported bank never counts as a fallback.
  */
 public class RouteDecision {
 
@@ -33,10 +37,12 @@ public class RouteDecision {
         return selectedProvider;
     }
 
+    // A human-readable explanation of the decision
     public String getReason() {
         return reason;
     }
 
+    // Names of the rules that actually ran, in the order they ran
     public List<String> getAppliedRules() {
         return Collections.unmodifiableList(appliedRules);
     }

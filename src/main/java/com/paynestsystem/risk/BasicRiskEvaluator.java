@@ -94,12 +94,12 @@ public class BasicRiskEvaluator implements RiskEvaluator {
         return RiskLevel.LOW;
     }
 
+    // Whole minutes read as minutes, anything else as seconds
     private String describe(Duration window) {
-        long seconds = window.getSeconds();
-        if (seconds % 60 == 0) {
-            long minutes = seconds / 60;
+        long minutes = window.toMinutes();
+        if (Duration.ofMinutes(minutes).equals(window)) {
             return minutes == 1 ? "1 minute" : minutes + " minutes";
         }
-        return seconds + " seconds";
+        return window.getSeconds() + " seconds";
     }
 }
