@@ -111,7 +111,8 @@ class DefaultRoutingEngineTest {
         assertTrue(decision.isFallbackUsed());
         assertEquals("Fallback used: no primary provider qualified "
                 + "(ProviderA: failed Amount[ProviderA]; ProviderB: failed BankSupport[ProviderB]). "
-                + "ProviderA chosen as fallback: its fallback rule matched and it is available.",
+                + "ProviderA chosen as fallback: its fallback rule matched and it is available. "
+                + "Note: ProviderA did not pass Amount[ProviderA], so it may still decline this payment when processed.",
                 decision.getReason());
         assertEquals(
                 List.of("BankSupport[ProviderA]", "BankSupport[ProviderB]", "Amount[ProviderA]", "Amount[ProviderB]",
@@ -129,8 +130,24 @@ class DefaultRoutingEngineTest {
         assertTrue(decision.isFallbackUsed());
         assertEquals("Fallback used: no primary provider qualified "
                 + "(ProviderA: unavailable; ProviderB: failed Amount[ProviderB]). "
-                + "ProviderB chosen as fallback: its fallback rule matched and it is available.",
+                + "ProviderB chosen as fallback: its fallback rule matched and it is available. "
+                + "Note: ProviderB did not pass Amount[ProviderB], so it may still decline this payment when processed.",
                 decision.getReason());
+    }
+
+    @Test
+    void fallbackReasonWarnsThatTheChosenProviderMayDecline() {
+        RouteDecision decision = engine.route(tx("6000.00", "CAPITEC"));
+
+        assertTrue(decision.getReason().contains("Note: ProviderA did not pass Amount[ProviderA]"));
+        assertTrue(decision.getReason().contains("may still decline"));
+    }
+
+    @Test
+    void aPrimaryChoiceHasNoOutOfRangeNote() {
+        RouteDecision decision = engine.route(tx("100.00", "FNB"));
+
+        assertFalse(decision.getReason().contains("Note:"));
     }
 
     @Test

@@ -22,6 +22,8 @@ import com.paynestsystem.rules.RoutingRule;
  * 4. Several providers qualify: the one listed first in the provider list wins.
  * 5. The bank is supported but nobody qualifies: the fallback rules run, and the first
  *    available provider whose fallback rule matches is chosen with fallbackUsed true.
+ *    The reason notes any primary rule that provider failed, because it may still
+ *    decline the payment when it processes it.
  * 6. If the fallback finds nobody, no provider is chosen and fallbackUsed stays false,
  *    because no fallback was actually used.
  *
@@ -176,12 +178,13 @@ public class DefaultRoutingEngine implements RoutingEngine {
 
         for (PaymentProvider provider : providers) {
             if (fallbackMatches.contains(provider.getName()) && provider.isAvailable()) {
-                return new RouteDecision(
-                        provider,
-                        "Fallback used: no primary provider qualified (" + why + "). "
-                                + provider.getName() + " chosen as fallback: its fallback rule matched and it is available.",
-                        applied,
-                        true);
+                String reason = "Fallback used: no primary provider qualified (" + why + "). "
+                        + provider.getName() + " chosen as fallback: its fallback rule matched and it is available.";
+                String note = outOfRangeNote(provider, failed);
+                if (!note.isEmpty()) {
+                    reason = reason + " " + note;
+                }
+                return new RouteDecision(provider, reason, applied, true);
             }
         }
 
@@ -191,6 +194,17 @@ public class DefaultRoutingEngine implements RoutingEngine {
                         + why + ") and no fallback provider is available.",
                 applied,
                 false);
+    }
+
+    // A fallback provider may have failed a primary rule such as its amount range.
+    // Say so, because it may still decline the payment when it processes it.
+    private String outOfRangeNote(PaymentProvider provider, Map<String, List<String>> failed) {
+        List<String> missed = failed.get(provider.getName());
+        if (missed.isEmpty()) {
+            return "";
+        }
+        return "Note: " + provider.getName() + " did not pass " + String.join(", ", missed)
+                + ", so it may still decline this payment when processed.";
     }
 
     // One short sentence per provider saying why it did not qualify

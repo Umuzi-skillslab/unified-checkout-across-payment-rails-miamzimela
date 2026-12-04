@@ -98,7 +98,7 @@ A lower priority number runs first. The priorities are named constants in Routin
 2. Amount rules run next (priority 20), one per provider.
 3. If no provider's bank rule matched, the engine stops. There is no chosen provider, fallbackUsed is false, the reason names the bank, and the fallback rules never run.
 4. Otherwise a provider qualifies when it is available and all of its primary rules matched. If one or more qualify, the one listed first in the provider list wins (the tie-break), and fallbackUsed is false.
-5. If the bank is supported but no provider qualifies, the Fallback rules run (priority 90). The first available provider whose fallback rule matched is chosen, fallbackUsed is true, and the reason says why each provider missed out.
+5. If the bank is supported but no provider qualifies, the Fallback rules run (priority 90). The first available provider whose fallback rule matched is chosen, fallbackUsed is true, and the reason says why each provider missed out. If the chosen provider failed a primary rule such as its amount range, the reason adds a note saying it may still decline the payment when processed.
 6. If the fallback finds nobody either (for example every provider that supports the bank is down), there is no chosen provider and fallbackUsed stays false, because no fallback was actually used.
 
 ### Risk levels
@@ -130,7 +130,7 @@ Trace 1, a tie. Input: R3500.00 from FNB, both providers up, no history. This on
 Trace 2, a fallback. Input: R6000.00 from CAPITEC, both providers up, no history. This is scenario 3 of the demo.
 
 - Rules checked, in order: BankSupport[ProviderA] matched, BankSupport[ProviderB] did not (Provider B does not support CAPITEC), Amount[ProviderA] did not (6000.00 is above 5000.00), Amount[ProviderB] matched. Then the fallback rules ran: Fallback[ProviderA] matched and Fallback[ProviderB] did not.
-- Decision: no provider passed all its primary rules, so the fallback engaged. ProviderA is chosen with fallbackUsed true and a risk of LOW. The reason reads "Fallback used: no primary provider qualified (ProviderA: failed Amount[ProviderA]; ProviderB: failed BankSupport[ProviderB]). ProviderA chosen as fallback: its fallback rule matched and it is available."
+- Decision: no provider passed all its primary rules, so the fallback engaged. ProviderA is chosen with fallbackUsed true and a risk of LOW. The reason reads "Fallback used: no primary provider qualified (ProviderA: failed Amount[ProviderA]; ProviderB: failed BankSupport[ProviderB]). ProviderA chosen as fallback: its fallback rule matched and it is available. Note: ProviderA did not pass Amount[ProviderA], so it may still decline this payment when processed."
 
 ### Demo scenarios
 
@@ -168,7 +168,7 @@ I kept every number in the config and made each rule speak for one provider, so 
 
 The tie-break is the order of the provider list. It is simple and always gives the same answer, but it is not cost-aware. A cheapest-provider tie-break would need a fee field in ProviderPolicy.
 
-The fallback ignores the amount range on purpose, so a payment still gets a route when the preferred provider is down or the amount is out of range. The cost is that the chosen provider may still decline it when it is processed, because the provider simulations enforce their own limits. I accepted that because a route with a clear reason is more useful to operations than no route, and the decline is visible when the provider's process method is called. A stricter option would be a separate fallback range in the config.
+The fallback ignores the amount range on purpose, so a payment still gets a route when the preferred provider is down or the amount is out of range. The cost is that the chosen provider may still decline it when it processes the payment, because the provider simulations enforce their own limits. To keep that honest, the decision reason names the primary rule the fallback provider failed and says it may still decline. I accepted this because a route with a clear reason is more useful to operations than no route. A stricter option would be a separate fallback range in the config.
 
 When every provider that supports the bank is down, I report no provider and fallbackUsed false. The alternative was to mark it as a fallback, but no fallback provider was actually used, and the brief says the flag must be honest.
 
