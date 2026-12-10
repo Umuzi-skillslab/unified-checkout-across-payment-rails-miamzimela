@@ -11,11 +11,10 @@ import com.paynestsystem.risk.BasicRiskEvaluator;
 import com.paynestsystem.routing.DecisionLogger;
 import com.paynestsystem.routing.DefaultRoutingEngine;
 import com.paynestsystem.routing.RoutingService;
-import com.paynestsystem.rules.RoutingRules;
 
 /**
  * Runs four routing scenarios and prints one audit line for each.
- * Run it with: mvn compile exec:java "-Dexec.mainClass=com.paynestsystem.app.RoutingDemo"
+ * Run it with: mvn compile exec:java@routing-demo
  */
 public class RoutingDemo {
 
@@ -25,8 +24,9 @@ public class RoutingDemo {
         ProviderB providerB = new ProviderB(config);
         BasicRiskEvaluator risk = new BasicRiskEvaluator();
 
+        // The engine takes its rules and its tie-break order from the config
         RoutingService service = new RoutingService(
-                new DefaultRoutingEngine(RoutingRules.forConfig(config), List.of(providerA, providerB)),
+                new DefaultRoutingEngine(config, List.of(providerA, providerB)),
                 risk,
                 risk.getHistory(),
                 new DecisionLogger());

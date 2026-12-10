@@ -8,9 +8,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import com.paynestsystem.config.RoutingConfig;
 import com.paynestsystem.domain.Transaction;
 import com.paynestsystem.providers.PaymentProvider;
 import com.paynestsystem.rules.RoutingRule;
+import com.paynestsystem.rules.RoutingRules;
 
 /**
  * Routes a transaction to a provider by asking the rules in priority order.
@@ -19,7 +21,8 @@ import com.paynestsystem.rules.RoutingRule;
  * 1. Rules run in priority order, lowest number first. Equal priorities keep the order given.
  * 2. A provider qualifies when it is available and every primary rule for it matches.
  * 3. No provider supports the bank: no provider is chosen and no fallback is tried.
- * 4. Several providers qualify: the one listed first in the provider list wins.
+ * 4. Several providers qualify: the one listed first wins. When the engine is built from a
+ *    RoutingConfig, that is the order of the config, so the config always decides the tie-break.
  * 5. The bank is supported but nobody qualifies: the fallback rules run. They check the
  *    wider range each provider can process as a backup, so the first available provider
  *    whose fallback rule matches is chosen with fallbackUsed true and can complete the payment.
@@ -35,7 +38,19 @@ public class DefaultRoutingEngine implements RoutingEngine {
     private final List<RoutingRule> fallbackRules = new ArrayList<>();
     private final List<PaymentProvider> providers;
 
-    // The order of the providers list is the tie-break order
+    /**
+     * The safe way to build the engine. The rules come from the config, the providers are
+     * put into the config's order, and the wiring is rejected if the providers and the
+     * config's policies do not match one to one.
+     */
+    public DefaultRoutingEngine(RoutingConfig config, List<PaymentProvider> providers) {
+        this(RoutingRules.forConfig(config), orderByConfig(config, providers));
+    }
+
+    /**
+     * Lower-level constructor for callers who supply their own rules. The order of the
+     * providers list is the tie-break order, and nothing checks it against a config.
+     */
     public DefaultRoutingEngine(List<RoutingRule> rules, List<PaymentProvider> providers) {
         if (rules == null || rules.isEmpty()) {
             throw new IllegalArgumentException("At least one rule is required.");
@@ -85,6 +100,40 @@ public class DefaultRoutingEngine implements RoutingEngine {
         }
 
         this.providers = new ArrayList<>(providers);
+    }
+
+    // Puts the providers into the config's order and rejects any mismatch with the config
+    private static List<PaymentProvider> orderByConfig(RoutingConfig config, List<PaymentProvider> providers) {
+        if (config == null) {
+            throw new IllegalArgumentException("Routing config must be provided.");
+        }
+        if (providers == null || providers.isEmpty()) {
+            throw new IllegalArgumentException("At least one provider is required.");
+        }
+
+        Map<String, PaymentProvider> byName = new LinkedHashMap<>();
+        for (PaymentProvider provider : providers) {
+            if (provider == null) {
+                throw new IllegalArgumentException("Provider cannot be null.");
+            }
+            if (byName.putIfAbsent(provider.getName(), provider) != null) {
+                throw new IllegalArgumentException("Duplicate provider: " + provider.getName());
+            }
+            if (config.findPolicy(provider.getName()).isEmpty()) {
+                throw new IllegalArgumentException(provider.getName() + " has no policy in the routing config.");
+            }
+        }
+
+        List<PaymentProvider> ordered = new ArrayList<>();
+        for (String name : config.getProviderPriority()) {
+            PaymentProvider provider = byName.get(name);
+            if (provider == null) {
+                throw new IllegalArgumentException(
+                        "The routing config has a policy for " + name + " but no provider was supplied for it.");
+            }
+            ordered.add(provider);
+        }
+        return ordered;
     }
 
     @Override
