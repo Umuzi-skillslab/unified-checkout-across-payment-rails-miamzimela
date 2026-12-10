@@ -61,10 +61,20 @@ class RoutingRulesTest {
     }
 
     @Test
-    void fallbackRuleIgnoresTheAmount() {
+    void fallbackRuleUsesTheFallbackRangeNotThePrimaryRange() {
         RoutingRule rule = new FallbackRule(90, policyA);
 
-        assertTrue(rule.matches(transaction("999999.00", "FNB")));
+        assertTrue(rule.matches(transaction("6000.00", "FNB")));
+        assertTrue(rule.matches(transaction("10000.00", "FNB")));
+        assertFalse(rule.matches(transaction("10000.01", "FNB")));
+    }
+
+    @Test
+    void fallbackRuleForProviderBTakesSmallAmountsAndHasNoUpperLimit() {
+        RoutingRule rule = new FallbackRule(90, policyB);
+
+        assertTrue(rule.matches(transaction("100.00", "FNB")));
+        assertTrue(rule.matches(transaction("1000000.00", "FNB")));
     }
 
     @Test

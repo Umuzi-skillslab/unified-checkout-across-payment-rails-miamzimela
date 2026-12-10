@@ -57,17 +57,23 @@ public class RoutingConfig {
      * so change it here and nowhere else.
      */
     public static RoutingConfig defaults() {
-        // Provider A is the cheap rail, so it takes small payments for fewer banks
+        // Provider A is the cheap rail, so it prefers small payments for fewer banks.
+        // As a backup it can still process up to R10,000.
         ProviderPolicy providerA = new ProviderPolicy(
                 "ProviderA",
                 BigDecimal.ZERO,
                 new BigDecimal("5000.00"),
+                BigDecimal.ZERO,
+                new BigDecimal("10000.00"),
                 Set.of("FNB", "ABSA", "CAPITEC"));
 
-        // Provider B has no upper limit and more banks, but small payments stay off it to avoid its fees
+        // Provider B prefers payments from R2,000 and has no upper limit, with more banks.
+        // As a backup it can process any amount, small ones included.
         ProviderPolicy providerB = new ProviderPolicy(
                 "ProviderB",
                 new BigDecimal("2000.00"),
+                null,
+                BigDecimal.ZERO,
                 null,
                 Set.of("FNB", "ABSA", "NEDBANK", "STANDARD BANK"));
 

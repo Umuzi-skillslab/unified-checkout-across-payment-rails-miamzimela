@@ -20,12 +20,12 @@ import com.paynestsystem.rules.RoutingRule;
  * 2. A provider qualifies when it is available and every primary rule for it matches.
  * 3. No provider supports the bank: no provider is chosen and no fallback is tried.
  * 4. Several providers qualify: the one listed first in the provider list wins.
- * 5. The bank is supported but nobody qualifies: the fallback rules run, and the first
- *    available provider whose fallback rule matches is chosen with fallbackUsed true.
- *    The reason notes any primary rule that provider failed, because it may still
- *    decline the payment when it processes it.
- * 6. If the fallback finds nobody, no provider is chosen and fallbackUsed stays false,
- *    because no fallback was actually used.
+ * 5. The bank is supported but nobody qualifies: the fallback rules run. They check the
+ *    wider range each provider can process as a backup, so the first available provider
+ *    whose fallback rule matches is chosen with fallbackUsed true and can complete the payment.
+ * 6. If no fallback provider can take it (the amount is outside every fallback range, or the
+ *    providers are down), no provider is chosen and fallbackUsed stays false, because no
+ *    fallback was actually used.
  *
  * Every decision lists the rules that actually ran, in the order they ran.
  */
@@ -169,42 +169,37 @@ public class DefaultRoutingEngine implements RoutingEngine {
         String why = explainMisses(failed);
 
         Set<String> fallbackMatches = new HashSet<>();
+        Map<String, List<String>> fallbackFailed = new LinkedHashMap<>();
+        for (PaymentProvider provider : providers) {
+            fallbackFailed.put(provider.getName(), new ArrayList<>());
+        }
         for (RoutingRule rule : fallbackRules) {
             applied.add(rule.name());
             if (rule.matches(transaction)) {
                 fallbackMatches.add(rule.providerName());
+            } else {
+                fallbackFailed.get(rule.providerName()).add(rule.name());
             }
         }
 
         for (PaymentProvider provider : providers) {
             if (fallbackMatches.contains(provider.getName()) && provider.isAvailable()) {
-                String reason = "Fallback used: no primary provider qualified (" + why + "). "
-                        + provider.getName() + " chosen as fallback: its fallback rule matched and it is available.";
-                String note = outOfRangeNote(provider, failed);
-                if (!note.isEmpty()) {
-                    reason = reason + " " + note;
-                }
-                return new RouteDecision(provider, reason, applied, true);
+                return new RouteDecision(
+                        provider,
+                        "Fallback used: no primary provider qualified (" + why + "). "
+                                + provider.getName() + " chosen as fallback: its fallback rule matched "
+                                + "(it supports the bank and the amount is inside its fallback range) and it is available.",
+                        applied,
+                        true);
             }
         }
 
         return new RouteDecision(
                 null,
                 "No provider chosen: bank " + transaction.getBank() + " is supported but no provider qualified ("
-                        + why + ") and no fallback provider is available.",
+                        + why + ") and no fallback provider could take it (" + explainMisses(fallbackFailed) + ").",
                 applied,
                 false);
-    }
-
-    // A fallback provider may have failed a primary rule such as its amount range.
-    // Say so, because it may still decline the payment when it processes it.
-    private String outOfRangeNote(PaymentProvider provider, Map<String, List<String>> failed) {
-        List<String> missed = failed.get(provider.getName());
-        if (missed.isEmpty()) {
-            return "";
-        }
-        return "Note: " + provider.getName() + " did not pass " + String.join(", ", missed)
-                + ", so it may still decline this payment when processed.";
     }
 
     // One short sentence per provider saying why it did not qualify
@@ -218,6 +213,9 @@ public class DefaultRoutingEngine implements RoutingEngine {
             }
             if (!provider.isAvailable()) {
                 parts.add("unavailable");
+            }
+            if (parts.isEmpty()) {
+                parts.add("no rule matched");
             }
             entries.add(provider.getName() + ": " + String.join(" and ", parts));
         }

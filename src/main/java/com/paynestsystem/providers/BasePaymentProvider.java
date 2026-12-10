@@ -52,9 +52,10 @@ public abstract class BasePaymentProvider implements PaymentProvider {
         if (!available) {
             throw new ProviderUnavailableException(getName());
         }
-        // Like a real processor, it declines anything its own policy does not cover
+        // Like a real processor, it declines anything its own policy does not cover.
+        // The fallback range covers the preferred range, so it is the most it can process.
         return policy.supportsBank(transaction.getBank())
-                && policy.acceptsAmount(transaction.getAmount());
+                && policy.acceptsFallbackAmount(transaction.getAmount());
     }
 
     @Override

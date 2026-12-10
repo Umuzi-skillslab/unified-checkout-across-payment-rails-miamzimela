@@ -54,15 +54,21 @@ class ProviderTest {
     }
 
     @Test
-    void providerAcceptsAmountsExactlyOnItsLimits() {
+    void providerAcceptsAmountsExactlyOnItsPreferredLimits() {
         assertTrue(providerA.process(transaction("5000.00", "FNB")));
         assertTrue(providerB.process(transaction("2000.00", "FNB")));
     }
 
     @Test
-    void providerDeclinesAmountOutsideItsRange() {
-        assertFalse(providerA.process(transaction("5000.01", "FNB")));
-        assertFalse(providerB.process(transaction("1999.99", "FNB")));
+    void providerProcessesWiderAmountsItWouldOnlyTakeAsABackup() {
+        assertTrue(providerA.process(transaction("6000.00", "FNB")));
+        assertTrue(providerB.process(transaction("100.00", "FNB")));
+    }
+
+    @Test
+    void providerDeclinesAmountBeyondItsFallbackRange() {
+        assertTrue(providerA.process(transaction("10000.00", "FNB")));
+        assertFalse(providerA.process(transaction("10000.01", "FNB")));
     }
 
     @Test
