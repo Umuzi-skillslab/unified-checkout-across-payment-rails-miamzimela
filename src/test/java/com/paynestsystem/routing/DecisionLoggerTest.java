@@ -9,6 +9,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.time.Instant;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 
@@ -17,16 +18,15 @@ import com.paynestsystem.domain.Transaction;
 import com.paynestsystem.providers.PaymentProvider;
 import com.paynestsystem.providers.ProviderA;
 import com.paynestsystem.providers.ProviderB;
+import com.paynestsystem.risk.RiskAssessment;
 import com.paynestsystem.risk.RiskLevel;
-import com.paynestsystem.rules.RoutingRules;
 
 class DecisionLoggerTest {
 
     private final Instant now = Instant.parse("2026-12-02T10:00:00Z");
     private final RoutingConfig config = RoutingConfig.defaults();
     private final List<PaymentProvider> providers = List.of(new ProviderA(config), new ProviderB(config));
-    private final DefaultRoutingEngine engine =
-            new DefaultRoutingEngine(RoutingRules.forConfig(config), providers);
+    private final DefaultRoutingEngine engine = new DefaultRoutingEngine(config, providers);
     private final ByteArrayOutputStream captured = new ByteArrayOutputStream();
     private final DecisionLogger logger = new DecisionLogger(new PrintStream(captured, true));
 
@@ -43,7 +43,8 @@ class DecisionLoggerTest {
 
         assertEquals("[RouteDecision] time=2026-12-02T10:00:00Z bank=FNB amount=R100.00 risk=LOW "
                 + "provider=ProviderA fallback=false "
-                + "rules=BankSupport[ProviderA] > BankSupport[ProviderB] > Amount[ProviderA] > Amount[ProviderB] "
+                + "rules=BankSupport[ProviderA]:matched > BankSupport[ProviderB]:matched"
+                + " > Amount[ProviderA]:matched > Amount[ProviderB]:failed "
                 + "reason=\"ProviderA chosen: it passed BankSupport[ProviderA], Amount[ProviderA] and is available.\"",
                 line);
     }
@@ -68,7 +69,7 @@ class DecisionLoggerTest {
         String line = logger.format(transaction, RiskLevel.LOW, decision);
 
         assertTrue(line.contains("provider=ProviderA fallback=true"));
-        assertTrue(line.contains("Fallback[ProviderA]"));
+        assertTrue(line.contains("Fallback[ProviderA]:matched"));
         assertTrue(line.contains("Fallback used"));
     }
 
@@ -114,13 +115,15 @@ class DecisionLoggerTest {
     }
 
     @Test
-    void rulesAreListedInTheOrderTheyRan() {
+    void rulesAreListedInTheOrderTheyRanWithTheirAnswers() {
         Transaction transaction = tx("100.00", "FNB");
         RouteDecision decision = engine.route(transaction);
 
         String line = logger.format(transaction, RiskLevel.LOW, decision);
 
-        assertTrue(line.contains("rules=" + String.join(" > ", decision.getAppliedRules())));
+        String expected = decision.getRuleResults().stream()
+                .map(RuleResult::toString).collect(Collectors.joining(" > "));
+        assertTrue(line.contains("rules=" + expected));
     }
 
     @Test
@@ -129,7 +132,8 @@ class DecisionLoggerTest {
         RouteDecision decision = engine.route(transaction);
 
         assertThrows(IllegalArgumentException.class, () -> logger.format(null, RiskLevel.LOW, decision));
-        assertThrows(IllegalArgumentException.class, () -> logger.format(transaction, null, decision));
+        assertThrows(IllegalArgumentException.class, () -> logger.format(transaction, (RiskLevel) null, decision));
+        assertThrows(IllegalArgumentException.class, () -> logger.format(transaction, (RiskAssessment) null, decision));
         assertThrows(IllegalArgumentException.class, () -> logger.format(transaction, RiskLevel.LOW, null));
         assertThrows(IllegalArgumentException.class, () -> logger.log((RouteDecision) null));
     }

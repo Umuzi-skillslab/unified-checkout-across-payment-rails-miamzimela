@@ -1,8 +1,8 @@
 package com.paynestsystem.routing;
 
 import com.paynestsystem.domain.Transaction;
+import com.paynestsystem.risk.RiskAssessment;
 import com.paynestsystem.risk.RiskEvaluator;
-import com.paynestsystem.risk.RiskLevel;
 import com.paynestsystem.risk.TransactionHistory;
 
 /**
@@ -39,13 +39,13 @@ public class RoutingService {
         }
 
         // Risk is scored before the attempt is recorded, so a payment never counts against itself
-        RiskLevel risk = riskEvaluator.evaluate(transaction);
+        RiskAssessment assessment = riskEvaluator.assess(transaction);
         RouteDecision decision = engine.route(transaction);
 
         // Every attempt is recorded, including ones that found no provider
         history.record(transaction);
-        logger.log(transaction, risk, decision);
+        logger.log(transaction, assessment, decision);
 
-        return new RoutingOutcome(transaction, risk, decision);
+        return new RoutingOutcome(transaction, assessment, decision);
     }
 }

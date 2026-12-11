@@ -30,7 +30,8 @@ import com.paynestsystem.rules.RoutingRules;
  *    providers are down), no provider is chosen and fallbackUsed stays false, because no
  *    fallback was actually used.
  *
- * Every decision lists the rules that actually ran, in the order they ran.
+ * Every decision lists the rules that actually ran, in the order they ran, with what
+ * each one answered.
  */
 public class DefaultRoutingEngine implements RoutingEngine {
 
@@ -143,6 +144,7 @@ public class DefaultRoutingEngine implements RoutingEngine {
         }
 
         List<String> applied = new ArrayList<>();
+        List<RuleResult> results = new ArrayList<>();
         Map<String, List<String>> passed = new LinkedHashMap<>();
         Map<String, List<String>> failed = new LinkedHashMap<>();
         for (PaymentProvider provider : providers) {
@@ -154,9 +156,12 @@ public class DefaultRoutingEngine implements RoutingEngine {
         Set<String> bankRejected = new HashSet<>();
 
         for (RoutingRule rule : primaryRules) {
+            boolean matched = rule.matches(transaction);
             applied.add(rule.name());
+            results.add(new RuleResult(rule.name(), matched));
+
             String providerName = rule.providerName();
-            if (rule.matches(transaction)) {
+            if (matched) {
                 passed.get(providerName).add(rule.name());
             } else {
                 failed.get(providerName).add(rule.name());
@@ -172,7 +177,8 @@ public class DefaultRoutingEngine implements RoutingEngine {
                     null,
                     "No provider chosen: no provider supports bank " + transaction.getBank() + ".",
                     applied,
-                    false);
+                    false,
+                    results);
         }
 
         List<PaymentProvider> qualified = new ArrayList<>();
@@ -183,15 +189,16 @@ public class DefaultRoutingEngine implements RoutingEngine {
         }
 
         if (!qualified.isEmpty()) {
-            return chooseQualified(qualified, passed, applied);
+            return chooseQualified(qualified, passed, applied, results);
         }
-        return useFallback(transaction, applied, failed);
+        return useFallback(transaction, applied, results, failed);
     }
 
     private RouteDecision chooseQualified(
             List<PaymentProvider> qualified,
             Map<String, List<String>> passed,
-            List<String> applied) {
+            List<String> applied,
+            List<RuleResult> results) {
 
         PaymentProvider winner = qualified.get(0);
         String reason;
@@ -207,12 +214,13 @@ public class DefaultRoutingEngine implements RoutingEngine {
                     + ": all qualified, and " + winner.getName()
                     + " is listed first in the provider order (tie-break).";
         }
-        return new RouteDecision(winner, reason, applied, false);
+        return new RouteDecision(winner, reason, applied, false, results);
     }
 
     private RouteDecision useFallback(
             Transaction transaction,
             List<String> applied,
+            List<RuleResult> results,
             Map<String, List<String>> failed) {
 
         String why = explainMisses(failed);
@@ -223,8 +231,11 @@ public class DefaultRoutingEngine implements RoutingEngine {
             fallbackFailed.put(provider.getName(), new ArrayList<>());
         }
         for (RoutingRule rule : fallbackRules) {
+            boolean matched = rule.matches(transaction);
             applied.add(rule.name());
-            if (rule.matches(transaction)) {
+            results.add(new RuleResult(rule.name(), matched));
+
+            if (matched) {
                 fallbackMatches.add(rule.providerName());
             } else {
                 fallbackFailed.get(rule.providerName()).add(rule.name());
@@ -239,7 +250,8 @@ public class DefaultRoutingEngine implements RoutingEngine {
                                 + provider.getName() + " chosen as fallback: its fallback rule matched "
                                 + "(it supports the bank and the amount is inside its fallback range) and it is available.",
                         applied,
-                        true);
+                        true,
+                        results);
             }
         }
 
@@ -248,7 +260,8 @@ public class DefaultRoutingEngine implements RoutingEngine {
                 "No provider chosen: bank " + transaction.getBank() + " is supported but no provider qualified ("
                         + why + ") and no fallback provider could take it (" + explainMisses(fallbackFailed) + ").",
                 applied,
-                false);
+                false,
+                results);
     }
 
     // One short sentence per provider saying why it did not qualify
