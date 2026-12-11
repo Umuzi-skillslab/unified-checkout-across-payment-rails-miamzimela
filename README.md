@@ -25,7 +25,7 @@ The routing demo:
 mvn compile exec:java@routing-demo
 ```
 
-It runs four scenarios (a low amount, an unsupported bank, a fallback, and a provider that is down) and prints one audit line for each. The output is shown in the Capstone 4 section below.
+It runs four scenarios (a low amount, an unsupported bank, a fallback, and a provider that is down) and prints one audit line for each. Every line shows what each rule answered and why the risk label was given. The output is described in the Capstone 4 section below.
 
 ## Running the tests
 
@@ -33,7 +33,7 @@ It runs four scenarios (a low amount, an unsupported bank, a fallback, and a pro
 mvn clean test
 ```
 
-163 tests run. The payment tests cover all three rails, rejected amounts, the card limit and EFT minimum at their boundaries, an exact wallet balance, the full console output of a successful and a declined checkout, and totals with fractions of a cent. The domain tests cover order totals, an empty order, invalid quantities, and a missing product, customer, bank or timestamp. The routing and risk tests cover rule priority, the tie-break, the fallback, an unsupported bank, a provider that is down, the amount limits at R2,000 and R5,000, the risk thresholds at R10,000 and R50,000 and at 3 and 5 earlier attempts, the edges of the history window, the audit line word for word, and the four demo scenarios. The boundary tests sit exactly on each threshold, so changing a number in the config turns a test red.
+202 tests run. The payment tests cover all three rails, rejected amounts, the card limit and EFT minimum at their boundaries, an exact wallet balance, the full console output of a successful and a declined checkout, and totals with fractions of a cent. The domain tests cover order totals, an empty order, invalid quantities, and a missing product, customer, bank or timestamp. The routing and risk tests cover rule priority, the tie-break and the config order that decides it, a mismatch between the config and the providers, the fallback and its range, an unsupported bank, a provider that is down, the amount limits at R2,000 and R5,000, the fallback limit at R10,000, the risk thresholds at R10,000 and R50,000 and at 3 and 5 earlier attempts, the edges of the history window, the audit line word for word, and the four demo scenarios. One test routes 240 combinations of amount, bank and provider availability and checks that no route ends on a provider that would decline the payment. The boundary tests sit exactly on each threshold, so changing a number in the config turns a test red.
 
 ## Design notes: payment abstraction
 
@@ -75,20 +75,20 @@ PayNest sends each payment attempt to one of two processors, scores how risky it
 
 Each package has one job.
 
-- config: RoutingConfig and ProviderPolicy hold each provider's amount range and supported banks, plus the rule priorities. RiskPolicy holds the risk thresholds. Every policy number lives here and nowhere else.
+- config: RoutingConfig and ProviderPolicy hold each provider's preferred amount range, its wider fallback range and its supported banks, plus the rule priorities. RiskPolicy holds the risk thresholds. Every policy number lives here and nowhere else.
 - rules: BankSupportRule, AmountRoutingRule and FallbackRule each answer one yes or no question for one provider. RoutingRules builds them from the config.
-- providers: ProviderA and ProviderB simulate processors. They take their limits from the config, can be switched down, and decline anything outside their policy.
-- routing: DefaultRoutingEngine runs the rules and builds a RouteDecision. DecisionLogger prints the audit line. RoutingService ties risk, routing, history and logging together.
-- risk: BasicRiskEvaluator turns the amount and recent activity into a RiskLevel. TransactionHistory remembers earlier attempts.
+- providers: ProviderA and ProviderB simulate processors. They take their limits from the config, can be switched down, and process anything inside their fallback range.
+- routing: DefaultRoutingEngine runs the rules and builds a RouteDecision, which carries the answer of every rule as a RuleResult. DecisionLogger prints the audit line. RoutingService ties risk, routing, history and logging together.
+- risk: BasicRiskEvaluator turns the amount and recent activity into a RiskLevel with the reasons for it. TransactionHistory remembers earlier attempts.
 
 ### Policy
 
-| Provider | Amount range (both ends inclusive) | Banks |
-|---|---|---|
-| ProviderA | R0.00 to R5000.00 | FNB, ABSA, CAPITEC |
-| ProviderB | R2000.00 and above, no upper limit | FNB, ABSA, NEDBANK, STANDARD BANK |
+| Provider | Preferred range (both ends inclusive) | Fallback range (both ends inclusive) | Banks |
+|---|---|---|---|
+| ProviderA | R0.00 to R5000.00 | R0.00 to R10000.00 | FNB, ABSA, CAPITEC |
+| ProviderB | R2000.00 and above | R0.00 and above | FNB, ABSA, NEDBANK, STANDARD BANK |
 
-Provider A is the cheap rail for small payments, and Provider B has no upper limit and more banks. Between R2,000 and R5,000 both qualify. These numbers are business decisions that live in RoutingConfig.defaults().
+Provider A is the cheap rail for small payments, and Provider B has no upper limit and more banks. Between R2,000 and R5,000 both prefer the payment. The fallback range is what a provider can still process when it is used as a backup. It always covers the preferred range, and ProviderPolicy refuses a policy where it does not. These numbers are business decisions that live in RoutingConfig.defaults().
 
 ### Rule priority timeline
 
@@ -97,9 +97,13 @@ A lower priority number runs first. The priorities are named constants in Routin
 1. BankSupport rules run first (priority 10), one per provider.
 2. Amount rules run next (priority 20), one per provider.
 3. If no provider's bank rule matched, the engine stops. There is no chosen provider, fallbackUsed is false, the reason names the bank, and the fallback rules never run.
-4. Otherwise a provider qualifies when it is available and all of its primary rules matched. If one or more qualify, the one listed first in the provider list wins (the tie-break), and fallbackUsed is false.
-5. If the bank is supported but no provider qualifies, the Fallback rules run (priority 90). The first available provider whose fallback rule matched is chosen, fallbackUsed is true, and the reason says why each provider missed out. If the chosen provider failed a primary rule such as its amount range, the reason adds a note saying it may still decline the payment when processed.
-6. If the fallback finds nobody either (for example every provider that supports the bank is down), there is no chosen provider and fallbackUsed stays false, because no fallback was actually used.
+4. Otherwise a provider qualifies when it is available and all of its primary rules matched. If one or more qualify, the one listed first in RoutingConfig wins (the tie-break), and fallbackUsed is false.
+5. If the bank is supported but no provider qualifies, the Fallback rules run (priority 90). Each one checks the bank and the provider's fallback range. The first available provider whose fallback rule matched is chosen and fallbackUsed is true. That provider processes anything inside its fallback range, so the payment can complete. The reason says why each provider missed out.
+6. If no fallback rule matches an available provider (for example the amount is above every fallback range, or the providers that support the bank are down), there is no chosen provider and fallbackUsed stays false, because no fallback was actually used. The reason says why each fallback rule failed.
+
+### Tie-break and the config order
+
+The order of the policies in RoutingConfig is the tie-break order. DefaultRoutingEngine(config, providers) takes its rules and that order from the config and puts the providers into it, whatever order they were passed in. It refuses wiring that does not match the config one to one: a provider with no policy, a policy with no provider, a duplicate, or a null. Changing the order in the config changes the winner, and nothing can make the two disagree silently.
 
 ### Risk levels
 
@@ -108,29 +112,30 @@ The level is the higher of two signals, and both read their numbers from RiskPol
 - Amount: below R10,000.00 is LOW, R10,000.00 to R49,999.99 is MEDIUM, and R50,000.00 and above is HIGH.
 - Velocity: count the earlier attempts from the same bank in the 10 minutes up to the transaction's own timestamp (both ends included). Fewer than 3 is LOW, 3 or 4 is MEDIUM, and 5 or more is HIGH.
 
-Risk is scored before the attempt is recorded, so a payment never counts against itself, and it does not change the route. A R60,000 payment is HIGH risk and is still routed normally.
+Risk is scored before the attempt is recorded, so a payment never counts against itself, and it does not change the route. A R60,000 payment is HIGH risk and is still routed normally. Each level comes with its reasons, one for the amount and one for the velocity.
 
 ### Audit line
 
-Every decision is logged as one line. This is scenario 1 from the demo:
+Every decision is logged as one line. It shows what came in, the risk label and why, which provider was chosen, whether the fallback was used, what each rule answered in the order the rules ran, and the reason. This is scenario 1 from the demo:
 
 ```
-[RouteDecision] time=2026-12-02T10:00:00Z bank=FNB amount=R100.00 risk=LOW provider=ProviderA fallback=false rules=BankSupport[ProviderA] > BankSupport[ProviderB] > Amount[ProviderA] > Amount[ProviderB] reason="ProviderA chosen: it passed BankSupport[ProviderA], Amount[ProviderA] and is available."
+[RouteDecision] time=2026-12-02T10:00:00Z bank=FNB amount=R100.00 risk=LOW riskWhy="Amount R100.00 is below the MEDIUM threshold of R10000.00; 0 earlier attempts from FNB in the last 10 minutes, below the MEDIUM threshold of 3" provider=ProviderA fallback=false rules=BankSupport[ProviderA]:matched > BankSupport[ProviderB]:matched > Amount[ProviderA]:matched > Amount[ProviderB]:failed reason="ProviderA chosen: it passed BankSupport[ProviderA], Amount[ProviderA] and is available."
 ```
 
-The rules field lists the rules that actually ran, in the order they ran. The line is also built by DecisionLogger.format, so tests can check it word for word.
+Someone reviewing a HIGH label can read riskWhy to see whether the amount or the recent attempts caused it, without rebuilding the history. The line is built by DecisionLogger.format, so a test checks it word for word.
 
 ### Two decision traces
 
 Trace 1, a tie. Input: R3500.00 from FNB, both providers up, no history. This one is covered by the test tieBetweenProvidersIsWonByTheOneListedFirst.
 
 - Rules checked, in order: BankSupport[ProviderA] matched, BankSupport[ProviderB] matched, Amount[ProviderA] matched (3500.00 is at most 5000.00), Amount[ProviderB] matched (3500.00 is at least 2000.00).
-- Decision: both providers qualified, so ProviderA wins because it is listed first. fallbackUsed is false and the risk is LOW. The reason reads "ProviderA chosen over ProviderB: all qualified, and ProviderA is listed first in the provider order (tie-break)."
+- Decision: both providers qualified, so ProviderA wins because it is listed first in RoutingConfig. fallbackUsed is false and the risk is LOW. The reason reads "ProviderA chosen over ProviderB: all qualified, and ProviderA is listed first in the provider order (tie-break)."
 
 Trace 2, a fallback. Input: R6000.00 from CAPITEC, both providers up, no history. This is scenario 3 of the demo.
 
-- Rules checked, in order: BankSupport[ProviderA] matched, BankSupport[ProviderB] did not (Provider B does not support CAPITEC), Amount[ProviderA] did not (6000.00 is above 5000.00), Amount[ProviderB] matched. Then the fallback rules ran: Fallback[ProviderA] matched and Fallback[ProviderB] did not.
-- Decision: no provider passed all its primary rules, so the fallback engaged. ProviderA is chosen with fallbackUsed true and a risk of LOW. The reason reads "Fallback used: no primary provider qualified (ProviderA: failed Amount[ProviderA]; ProviderB: failed BankSupport[ProviderB]). ProviderA chosen as fallback: its fallback rule matched and it is available. Note: ProviderA did not pass Amount[ProviderA], so it may still decline this payment when processed."
+- Rules checked, in order: BankSupport[ProviderA] matched, BankSupport[ProviderB] failed (Provider B does not support CAPITEC), Amount[ProviderA] failed (6000.00 is above 5000.00), Amount[ProviderB] matched. Then the fallback rules ran: Fallback[ProviderA] matched (CAPITEC is supported and 6000.00 is inside R0.00 to R10000.00) and Fallback[ProviderB] failed (bank).
+- Decision: no provider passed all its primary rules, so the fallback engaged. ProviderA is chosen with fallbackUsed true and a risk of LOW. The reason reads "Fallback used: no primary provider qualified (ProviderA: failed Amount[ProviderA]; ProviderB: failed BankSupport[ProviderB]). ProviderA chosen as fallback: its fallback rule matched (it supports the bank and the amount is inside its fallback range) and it is available."
+- Processing: ProviderA accepts the payment when it is processed, because 6000.00 is inside its fallback range. The test fallbackRoutedTransactionCanBeProcessedByTheChosenProvider checks this.
 
 ### Demo scenarios
 
@@ -143,33 +148,37 @@ Trace 2, a fallback. Input: R6000.00 from CAPITEC, both providers up, no history
 | Fallback | R6000.00, CAPITEC | ProviderA, fallbackUsed true |
 | Provider down | R100.00, FNB, ProviderA down | ProviderB, fallbackUsed true, reason says ProviderA is unavailable |
 
+A fifth case is covered by a test and not by the demo: R10000.01 from CAPITEC is above every fallback range, so there is no provider, fallbackUsed is false, and the reason says no fallback provider could take it.
+
 ### Class diagram: routing
 
 ```
 RoutingService
-   |-- BasicRiskEvaluator ---> RiskPolicy, TransactionHistory
-   |-- DefaultRoutingEngine --> rules, providers (list order = tie-break)
+   |-- BasicRiskEvaluator ---> RiskPolicy, TransactionHistory, RiskAssessment (level + reasons)
+   |-- DefaultRoutingEngine --> built from RoutingConfig + providers (config order = tie-break)
    |-- TransactionHistory
-   '-- DecisionLogger
+   '-- DecisionLogger ---> prints a RouteDecision (one RuleResult per rule) and the risk reasons
 
-RoutingConfig ---> ProviderPolicy (one per provider)
+RoutingConfig ---> ProviderPolicy (one per provider: preferred range, fallback range, banks)
 RoutingRules.forConfig(config) ---> BankSupportRule, AmountRoutingRule, FallbackRule
                                     (one of each per ProviderPolicy)
-ProviderA, ProviderB extend BasePaymentProvider (limits come from their ProviderPolicy)
+ProviderA, ProviderB extend BasePaymentProvider (name and limits come from their ProviderPolicy)
 ```
 
 ### Where Provider C would plug in
 
-Signing Provider C next month means three changes and nothing else. Add a ProviderPolicy for it to RoutingConfig.defaults(), where its position in the list sets its tie-break order. Add a ProviderC class that extends BasePaymentProvider, which is about five lines like ProviderA. Add it to the provider list where the engine is wired. RoutingRules.forConfig then builds its three rules automatically, and the engine, the logger and the risk code do not change. The test anotherProviderGetsItsRulesWithoutChangingTheFactory checks this.
+Signing Provider C next month means three changes and nothing else. Add a ProviderPolicy for it to RoutingConfig.defaults(), where its position in the list sets its tie-break order. Add a ProviderC class that extends BasePaymentProvider, which is about five lines like ProviderA. Pass it in the provider list when the engine is built. DefaultRoutingEngine puts it into the config's order, RoutingRules.forConfig builds its three rules, and the engine, the logger and the risk code do not change. If the provider list and the config disagree, the engine refuses to start. The tests anotherProviderGetsItsRulesWithoutChangingTheFactory and the ConfigWiringTest tests check this.
 
 ### Trade-offs
 
 I kept every number in the config and made each rule speak for one provider, so the engine has no provider-specific logic and no big if/else. The cost is more small objects, and every provider gets the same three kinds of rule. A provider that needs a genuinely different kind of rule would mean writing a new rule class.
 
-The tie-break is the order of the provider list. It is simple and always gives the same answer, but it is not cost-aware. A cheapest-provider tie-break would need a fee field in ProviderPolicy.
+The tie-break is the order of the providers in the config, and the engine enforces it. That is simple and always gives the same answer, but it is not cost-aware. A cheapest-provider tie-break would need a fee field in ProviderPolicy. The lower-level engine constructor that takes a list of rules and a list of providers is still there for tests and for callers who build their own rules. It does not check the order against a config, so the config constructor is the one to use.
 
-The fallback ignores the amount range on purpose, so a payment still gets a route when the preferred provider is down or the amount is out of range. The cost is that the chosen provider may still decline it when it processes the payment, because the provider simulations enforce their own limits. To keep that honest, the decision reason names the primary rule the fallback provider failed and says it may still decline. I accepted this because a route with a clear reason is more useful to operations than no route. A stricter option would be a separate fallback range in the config.
+The fallback has its own range per provider, wider than the preferred range, and both the fallback rule and the provider's own processing use it. That means a fallback route can always complete, and a test checks 240 combinations of amount, bank and provider availability to prove that no route ends on a provider that would decline. An earlier version ignored the amount and could choose a provider that then declined the payment. The cost of the current design is that a fallback provider may be more expensive than the preferred one, and an amount above every fallback range (R10000.01 from CAPITEC, for example) gets no route at all and says so. The R10,000 limit is an example business decision, and it is set in one place.
 
-When every provider that supports the bank is down, I report no provider and fallbackUsed false. The alternative was to mark it as a fallback, but no fallback provider was actually used, and the brief says the flag must be honest.
+When no provider can take a payment, whether the bank is unsupported, the amount is out of every fallback range or the providers are down, I report no provider and fallbackUsed false. The alternative was to mark it as a fallback, but no fallback provider was actually used, and the brief says the flag must be honest.
+
+The audit line carries each rule's answer and the reasons behind the risk label, so it is long, but it stays on one line so that it can be searched. RouteDecision still exposes the list of rule names, and the answers sit in a second list in the same order.
 
 The risk history lives in memory, is counted per bank and not per customer, and is lost when the program stops. That is enough to show the idea, but a real system would need a shared store and a customer identifier.
